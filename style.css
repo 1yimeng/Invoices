@@ -22,6 +22,7 @@ main { max-width: 640px; margin: 0 auto; padding: 12px; }
 .center-text { text-align: center; }
 .muted { color: var(--muted); }
 .err { color: var(--red); min-height: 1.2em; }
+.ok { color: var(--green); font-weight: 600; }
 
 button, input, select, textarea { font: inherit; }
 button {

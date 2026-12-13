@@ -301,6 +301,25 @@ function openEditor(inv) {
   show("vEdit", inv ? inv.number : "New invoice", { back: showList });
 }
 
+function saveErrorText(err) {
+  if (err.code === "permission-denied") {
+    return `Could not save: this Google account (${auth.currentUser?.email || "unknown"}) is not allowed.`;
+  }
+  return err.code ? `Could not save (${err.code}).` : err.message || "Could not save.";
+}
+
+// Firestore applies the write to the local cache immediately but only resolves the commit once the
+// server confirms it, which can take seconds on a phone (or never, offline). Wait briefly so a rejection
+// (e.g. permission-denied) still shows inline, then carry on; a later rejection is reported in an alert.
+const SERVER_WAIT_MS = 1500;
+async function commitQuickly(batch) {
+  let failed = null;
+  const p = batch.commit().catch((err) => { failed = err; console.error(err); });
+  await Promise.race([p, new Promise((r) => setTimeout(r, SERVER_WAIT_MS))]);
+  if (failed) throw failed;
+  p.then(() => { if (failed) alert(saveErrorText(failed)); });
+}
+
 async function save() {
   const data = readForm();
   if (!data.labour.cents) throw new Error("Enter the amount.");
@@ -310,7 +329,7 @@ async function save() {
       ...data, createdAt: current.createdAt,
       driveFiles: current.driveFiles || [], driveSig: current.driveSig || ""
     });
-    await batch.commit();
+    await commitQuickly(batch);
     current = { ...current, ...data };
     return;
   }
@@ -318,23 +337,30 @@ async function save() {
   const createdAt = Date.now();
   batch.set(ref, { ...data, createdAt });
   batch.set(userDoc("meta", "counter"), { next: Math.max(nextSeq, data.seq + 1) });
-  await batch.commit();
+  await commitQuickly(batch);
   nextSeq = Math.max(nextSeq, data.seq + 1);
   current = { id: ref.id, ...data, createdAt };
+}
+
+// Disable a button and show a busy label while an action runs.
+async function busy(btn, label, fn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label;
+  try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
 }
 
 form.onsubmit = async (e) => {
   e.preventDefault();
   $("formErr").textContent = "";
-  try {
-    await save();
-    showList();
-  } catch (err) {
-    $("formErr").textContent = err.code === "permission-denied"
-      ? `Could not save: this Google account (${auth.currentUser?.email || "unknown"}) is not allowed.`
-      : (err.code ? `Could not save (${err.code}).` : err.message || "Could not save.");
-    console.error(err);
-  }
+  await busy(form.querySelector('button[type="submit"]'), "Saving...", async () => {
+    try {
+      await save();
+      showList();
+    } catch (err) {
+      $("formErr").textContent = saveErrorText(err);
+    }
+  });
 };
 
 $("btnDelete").onclick = async () => {
@@ -349,14 +375,19 @@ $("btnDelete").onclick = async () => {
 };
 
 $("btnPreview").onclick = async () => {
-  if (!form.reportValidity()) return;
   $("formErr").textContent = "";
-  try {
-    await save();
-    openPreview(current);
-  } catch (err) {
-    $("formErr").textContent = err.message || "Could not save.";
+  if (!form.reportValidity()) {
+    $("formErr").textContent = "Fill in the highlighted fields first.";
+    return;
   }
+  await busy($("btnPreview"), "Saving...", async () => {
+    try {
+      await save();
+      openPreview(current);
+    } catch (err) {
+      $("formErr").textContent = saveErrorText(err);
+    }
+  });
 };
 
 // ---------- preview / PDF ----------
@@ -386,24 +417,62 @@ function openPreview(inv) {
     `</tbody></table>` +
     `<div class="p-terms">Term: ${esc(TERMS)}<br>Please make cheque payable to ${esc(business.name)}.<br>` +
     `or e-transfer to ${esc(business.email)}</div>`;
+  prepared = null;
+  $("btnShare").textContent = "Save to Drive & create PDF";
+  $("driveMsg").className = "muted";
+  $("driveMsg").textContent = "";
   show("vPreview", inv.number, { back: () => openEditor(current) });
 }
 $("btnEditFromPreview").onclick = () => openEditor(current);
 
+// Two taps on purpose. Phones only open the share sheet straight from a tap; after the Google popup,
+// PDF creation and upload (several seconds) the browser refuses it, and the fallback opened the PDF in
+// this tab, losing the Drive status. So tap 1 creates the PDF and saves it to Drive; tap 2 shares it.
+let prepared = null; // { file, sig } for the PDF ready to share
+
+function sharePrepared() {
+  const { file } = prepared;
+  const openFallback = () => {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name;
+    a.target = "_blank";     // never replace this page with the PDF
+    a.rel = "noopener";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  if (navigator.canShare?.({ files: [file] })) {
+    navigator.share({ files: [file], title: current.number }).catch((err) => {
+      if (err.name !== "AbortError") { console.error(err); openFallback(); }
+    });
+  } else {
+    openFallback();
+  }
+}
+
 $("btnShare").onclick = async () => {
   const btn = $("btnShare");
   const msg = $("driveMsg");
-  msg.className = "muted";
-  msg.textContent = "";
-  if (typeof html2pdf === "undefined") { alert("PDF library did not load. Check your connection."); return; }
-  btn.disabled = true;
-  msg.textContent = "Creating PDF and saving to Google Drive...";
   const inv = current;
+
+  // Second tap: share the PDF that is already made (no waiting, so the share sheet is allowed).
+  if (prepared && prepared.sig === sigOf(inv)) { sharePrepared(); return; }
+
+  if (typeof html2pdf === "undefined") {
+    msg.className = "err";
+    msg.textContent = "PDF library did not load. Check your connection and reload.";
+    return;
+  }
+  msg.className = "muted";
+  msg.textContent = "Creating PDF and saving to Google Drive...";
+  btn.disabled = true;
+  btn.textContent = "Working...";
   const needUpload = !inDrive(inv);
-  let token = null;
   let driveError = "";
   try {
     // Get the Drive token first: the Google popup needs to open straight from the tap.
+    let token = null;
     if (needUpload) {
       try { token = await driveToken(); }
       catch (e) { driveError = `Could not connect to Google Drive (${e.code || e.message}).`; console.error(e); }
@@ -414,51 +483,35 @@ $("btnShare").onclick = async () => {
       margin: 10, filename, image: { type: "jpeg", quality: 0.95 },
       html2canvas: { scale: 2 }, jsPDF: { unit: "mm", format: "letter", orientation: "portrait" }
     }).from($("paper")).outputPdf("blob");
+    prepared = { file: new File([blob], filename, { type: "application/pdf" }), sig: sigOf(inv) };
 
-    // Start the Drive upload, then open the share sheet while it runs.
-    const version = (inv.driveFiles?.length || 0) + 1;
-    const driveName = version === 1 ? filename : filename.replace(/\.pdf$/, ` (v${version}).pdf`);
-    const uploadP = token
-      ? uploadPdf(token, blob, driveName).catch((e) => { driveError = `Upload to Drive failed (${e.message}).`; console.error(e); return null; })
-      : Promise.resolve(null);
-
-    const file = new File([blob], filename, { type: "application/pdf" });
-    const download = () => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    };
-    // Prefer the share sheet; if the browser refuses it (common after a popup or a slow PDF),
-    // fall back to a normal download. Closing the share sheet is not an error.
-    try {
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: inv.number });
-      } else {
-        download();
-      }
-    } catch (err) {
-      if (err.name !== "AbortError") {
-        console.error(err);
-        download();
-      }
+    let uploaded = null;
+    if (token) {
+      const version = (inv.driveFiles?.length || 0) + 1;
+      const driveName = version === 1 ? filename : filename.replace(/\.pdf$/, ` (v${version}).pdf`);
+      try { uploaded = await uploadPdf(token, blob, driveName); }
+      catch (e) { driveError = `Upload to Drive failed (${e.message}).`; console.error(e); }
     }
 
-    const uploaded = await uploadP;
     if (uploaded) {
       const driveFiles = [...(inv.driveFiles || []), { id: uploaded.id, name: uploaded.name, at: Date.now() }];
       const driveSig = sigOf(inv);
-      await setDoc(userDoc("invoices", inv.id), { driveFiles, driveSig }, { merge: true });
       current = { ...inv, driveFiles, driveSig };
+      setDoc(userDoc("invoices", inv.id), { driveFiles, driveSig }, { merge: true })
+        .catch((err) => { console.error(err); alert(`Saved to Drive, but could not record it (${err.code || err.message}).`); });
+      msg.className = "ok";
       msg.textContent = `Saved to Google Drive > ${driveFolder()} > ${uploaded.name}`;
     } else if (!needUpload) {
+      msg.className = "ok";
       msg.textContent = "This version is already in Google Drive.";
     } else {
       msg.className = "err";
-      msg.textContent = `${driveError || "Not saved to Drive."} The PDF was shared but is NOT in Drive. Tap Share again to retry.`;
+      msg.textContent = `${driveError || "Not saved to Drive."} Go back and tap Preview / PDF again to retry.`;
     }
+    btn.textContent = "Share PDF";
   } catch (err) {
+    prepared = null;
+    btn.textContent = "Save to Drive & create PDF";
     msg.className = "err";
     msg.textContent = "Could not create the PDF.";
     console.error(err);
