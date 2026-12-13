@@ -16,6 +16,7 @@ const DEFAULT_NEXT = 1247;       // used until a counter is saved
 const GST_PERCENT = 5;
 const TIMEZONE = "America/Edmonton";
 const TERMS = "Net 14";
+const DEFAULT_WORK_DESC = "Labour and material";
 const DEFAULT_DRIVE_FOLDER = "Invoices";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"; // only files this app creates
 const TOKEN_MAX_AGE_MS = 50 * 60 * 1000; // Google access tokens last ~1 hour
@@ -254,7 +255,6 @@ const form = $("form");
 
 function readForm() {
   const f = new FormData(form);
-  const materialCents = toCents(f.get("materialAmt"));
   return {
     seq: draftSeq,
     number: `${NUMBER_PREFIX}${draftSeq}`,
@@ -263,21 +263,20 @@ function readForm() {
     clientTel: f.get("clientTel").trim(),
     clientEmail: f.get("clientEmail").trim(),
     clientAddress: f.get("clientAddress").trim(),
-    labour: { desc: f.get("labourDesc").trim() || "Labour", cents: toCents(f.get("labourAmt")) },
-    material: materialCents
-      ? { desc: f.get("materialDesc").trim() || "Material", cents: materialCents }
-      : null
+    // One work line. Stored in the "labour" field so older invoices keep working; "material" is unused now.
+    labour: { desc: f.get("workDesc").trim() || DEFAULT_WORK_DESC, cents: toCents(f.get("workAmt")) },
+    material: null
   };
 }
 
 function updateTotals() {
   const f = new FormData(form);
-  const t = totals(toCents(f.get("labourAmt")), toCents(f.get("materialAmt")));
+  const t = totals(toCents(f.get("workAmt")), 0);
   $("tSub").textContent = money(t.subtotal);
   $("tGst").textContent = money(t.gst);
   $("tTot").textContent = money(t.total);
 }
-["labourAmt", "materialAmt"].forEach((n) => form[n].addEventListener("input", updateTotals));
+form.workAmt.addEventListener("input", updateTotals);
 
 function openEditor(inv) {
   current = inv ? { ...inv } : null;
@@ -292,10 +291,10 @@ function openEditor(inv) {
     form.clientTel.value = inv.clientTel || "";
     form.clientEmail.value = inv.clientEmail || "";
     form.clientAddress.value = inv.clientAddress || "";
-    form.labourDesc.value = inv.labour.desc;
-    form.labourAmt.value = centsToInput(inv.labour.cents);
-    form.materialDesc.value = inv.material?.desc || "";
-    form.materialAmt.value = centsToInput(inv.material?.cents);
+    // Older invoices may have a separate material line: merge it into the single work line.
+    const parts = [inv.labour, inv.material].filter(Boolean);
+    form.workDesc.value = parts.map((p) => p.desc).join("\n");
+    form.workAmt.value = centsToInput(parts.reduce((s, p) => s + p.cents, 0));
   }
   $("btnDelete").hidden = !inv;
   updateTotals();
@@ -304,7 +303,7 @@ function openEditor(inv) {
 
 async function save() {
   const data = readForm();
-  if (!data.labour.cents) throw new Error("Enter the labour amount.");
+  if (!data.labour.cents) throw new Error("Enter the amount.");
   const batch = writeBatch(db);
   if (current?.id) {
     batch.set(userDoc("invoices", current.id), {
