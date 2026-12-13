@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d4ed8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Invoices">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <title>Invoices</title>
+</head>
+<body>
+  <header class="bar" id="bar" hidden>
+    <button id="navBack" class="icon" aria-label="Back" hidden>&#8592;</button>
+    <h1 id="title">Invoices</h1>
+    <button id="navSettings" class="icon" aria-label="Settings">&#9881;</button>
+  </header>
+
+  <main>
+    <!-- Login -->
+    <section id="vLogin" class="view center" hidden>
+      <h2>Invoices</h2>
+      <p class="muted">Sign in to create and view invoices.</p>
+      <button id="btnSignIn" class="primary">Sign in with Google</button>
+      <p id="loginErr" class="err"></p>
+    </section>
+
+    <!-- List -->
+    <section id="vList" class="view" hidden>
+      <div id="list"></div>
+      <p id="empty" class="muted center-text" hidden>No invoices yet. Tap + to create one.</p>
+      <button id="btnNew" class="fab" aria-label="New invoice">+</button>
+    </section>
+
+    <!-- Editor -->
+    <section id="vEdit" class="view" hidden>
+      <form id="form" autocomplete="off">
+        <div class="row2">
+          <label>Invoice no.<output id="numLabel"></output></label>
+          <label>Date (Edmonton)<output id="dateLabel"></output></label>
+        </div>
+
+        <fieldset>
+          <legend>Bill to</legend>
+          <label>Company name<input name="clientName" required></label>
+          <label>Phone<input name="clientTel" type="tel" inputmode="tel"></label>
+          <label>Email<input name="clientEmail" type="email" inputmode="email"></label>
+          <label>Address (optional)<textarea name="clientAddress" rows="2"></textarea></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Labour</legend>
+          <label>Work description (optional)<textarea name="labourDesc" rows="2" placeholder="Labour&#10;16708 34 Ave SW"></textarea></label>
+          <label>Amount ($)<input name="labourAmt" type="number" inputmode="decimal" step="0.01" min="0" required></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Material (optional)</legend>
+          <label>Work description (optional)<textarea name="materialDesc" rows="2" placeholder="Material"></textarea></label>
+          <label>Amount ($)<input name="materialAmt" type="number" inputmode="decimal" step="0.01" min="0"></label>
+        </fieldset>
+
+        <div class="totals">
+          <div><span>Total</span><span id="tSub">$0.00</span></div>
+          <div><span>GST 5%</span><span id="tGst">$0.00</span></div>
+          <div class="grand"><span>Total amount</span><span id="tTot">$0.00</span></div>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="primary">Save</button>
+          <button type="button" id="btnPreview" class="ghost">Preview / PDF</button>
+          <button type="button" id="btnDelete" class="danger" hidden>Delete</button>
+        </div>
+        <p id="formErr" class="err"></p>
+      </form>
+    </section>
+
+    <!-- Preview -->
+    <section id="vPreview" class="view" hidden>
+      <div class="actions">
+        <button id="btnShare" class="primary">Share / Download PDF</button>
+        <button id="btnEditFromPreview" class="ghost">Edit</button>
+      </div>
+      <p id="driveMsg" class="muted"></p>
+      <div class="paper-wrap"><div id="paper" class="paper"></div></div>
+    </section>
+
+    <!-- Settings -->
+    <section id="vSettings" class="view" hidden>
+      <form id="settingsForm" autocomplete="off">
+        <fieldset>
+          <legend>Company details (shown on invoices)</legend>
+          <label>Company name<input name="bName" required></label>
+          <label>Address<textarea name="bAddress" rows="2"></textarea></label>
+          <label>Phone<input name="bPhone" type="tel" inputmode="tel"></label>
+          <label>Email (also used for e-transfer)<input name="bEmail" type="email" inputmode="email"></label>
+          <label>GST number<input name="bGst"></label>
+        </fieldset>
+        <label>Google Drive folder for PDFs
+          <input name="bDrive" placeholder="Invoices">
+        </label>
+        <label>Next invoice number
+          <input name="nextNumber" type="number" min="1" step="1" required>
+        </label>
+        <p class="muted">The prefix <span id="prefixLabel"></span> is added automatically.</p>
+        <div class="actions">
+          <button type="submit" class="primary">Save</button>
+          <button type="button" id="btnExport" class="ghost">Export backup (JSON)</button>
+          <button type="button" id="btnSignOut" class="ghost">Sign out</button>
+        </div>
+        <p id="settingsMsg" class="muted"></p>
+      </form>
+    </section>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
