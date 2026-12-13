@@ -72,15 +72,35 @@ function totals(labourCents, materialCents) {
 }
 const invTotals = (inv) => totals(inv.labour?.cents || 0, inv.material?.cents || 0);
 
+// Back navigation: every screen with a back target adds one browser history entry, so the
+// phone's back gesture/button and the header Back button both go to the previous screen.
+let currentBack = null;
+let navFromPop = false;
+
 function show(view, title, { back = null } = {}) {
   views.forEach((v) => ($(v).hidden = v !== view));
   $("bar").hidden = view === "vLogin";
   $("title").textContent = title;
   $("navBack").hidden = !back;
-  $("navBack").onclick = back;
   $("navSettings").hidden = view === "vSettings";
+  currentBack = back;
+  if (back) {
+    if (navFromPop) history.replaceState({ inner: true }, "");
+    else history.pushState({ inner: true }, "");
+  }
   window.scrollTo(0, 0);
 }
+
+window.addEventListener("popstate", () => {
+  if (!currentBack) return;
+  const go = currentBack;
+  navFromPop = true;
+  try { go(); } finally { navFromPop = false; }
+});
+$("navBack").onclick = () => {
+  if (history.state?.inner) history.back();
+  else currentBack?.();
+};
 
 const userDoc = (...path) => doc(db, "users", uid, ...path);
 const invCol = () => collection(db, "users", uid, "invoices");
@@ -311,7 +331,9 @@ form.onsubmit = async (e) => {
     await save();
     showList();
   } catch (err) {
-    $("formErr").textContent = err.message || "Could not save.";
+    $("formErr").textContent = err.code === "permission-denied"
+      ? `Could not save: this Google account (${auth.currentUser?.email || "unknown"}) is not allowed.`
+      : (err.code ? `Could not save (${err.code}).` : err.message || "Could not save.");
     console.error(err);
   }
 };
@@ -482,11 +504,15 @@ sForm.onsubmit = async (e) => {
     batch.set(userDoc("meta", "business"), biz);
     batch.set(userDoc("meta", "counter"), { next: n });
     await batch.commit();
+    const firstRun = !business;
     business = biz;
     nextSeq = n;
+    if (firstRun) { showList(); return; }   // first setup done: go straight to the invoice list
     $("settingsMsg").textContent = `Saved. The next invoice will be ${NUMBER_PREFIX}${n}.`;
   } catch (err) {
-    $("settingsMsg").textContent = "Could not save.";
+    $("settingsMsg").textContent = err.code === "permission-denied"
+      ? `Could not save: this Google account (${auth.currentUser?.email || "unknown"}) is not allowed. Its UID must be added to the Firestore rules.`
+      : `Could not save (${err.code || err.message}).`;
     console.error(err);
   }
 };
