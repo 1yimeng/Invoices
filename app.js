@@ -370,7 +370,7 @@ function openPreview(inv) {
     `<div class="p-title">INVOICE</div>` +
     `<div class="p-head">` +
       `<div class="p-co"><strong>${esc(business.name)}</strong><br>` +
-      `${esc(business.address || "").split("\n").join("<br>")}<br>Ph: ${esc(business.phone)}<br>` +
+      `${esc(business.address || "").split("\n").join("<br>")}<br>Phone: ${esc(business.phone)}<br>` +
       `Email address: ${esc(business.email)}</div>` +
       `<table class="p-box"><tr><td>Invoice No.</td><td class="c">${esc(inv.number)}</td></tr>` +
       `<tr><td>GST #</td><td class="c">${esc(business.gstNumber)}</td></tr>` +
